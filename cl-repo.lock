@@ -50,10 +50,13 @@
  (:system "trivial-indent" :version "1.0.0" :index-digest
   "sha256:a63f3d912658577fd0acf20e84709766f06e6a70922761a02d0200b65d3d1878"
   :registry "https://ghcr.io")
+ (:system "xml-protocol" :version "0.2.0" :index-digest
+  "sha256:eb54f0080db38ca672a3395c2b7397a620af11a30dae61e9674118f00e5dec6e"
+  :registry "https://ghcr.io")
  (:system "yaml-protocol" :version "0.3.1" :index-digest
   "sha256:5115fa6987a5ddd02ec42bfa60d18aa366e36041a0d517b942887498ba30cee3"
   :registry "https://ghcr.io"))
 ;;; the project files this lock was resolved from
 (:inputs
  (("steer-protocol.asd"
-   "sha256:a1c0f2d16449724dfdf2885b63218c3a384ed5ee773f98f720cdab98cf11fa53")))
+   "sha256:56c028072ad4c0e314fd038aa77c08b5247d9d806178b2bf0c3fc2d40392da7b")))

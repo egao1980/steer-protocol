@@ -199,3 +199,13 @@
                          (use-value "fallback" c))))
         (setf got (steer-protocol:discover-instructions (%broken root) "x")))
       (ok (equal "fallback" (steer-protocol:steer-directive-body (first got)))))))
+
+(deftest compile-instructions-escapes-tag-attributes
+  ;; Path and scope go into double-quoted attributes: xml-protocol's
+  ;; XML-ESCAPE :ATTR T, so a name can't close the tag (#4).
+  (let* ((d (steer-protocol:make-steer-directive
+             :name "a\"b<c>&d/AGENTS.md" :body "body <kept> as is"
+             :extra (list :scope-name "x\"y/")))
+         (text (steer-protocol:compile-instructions (list d))))
+    (ok (search "<instructions path=\"a&quot;b&lt;c&gt;&amp;d/AGENTS.md\" scope=\"x&quot;y/\">" text))
+    (ok (search "body <kept> as is" text))))
