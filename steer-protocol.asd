@@ -1,11 +1,12 @@
 (defsystem "steer-protocol"
-  :version "0.4.1"
+  :version "0.4.2"
   :description "CLOS rules/skills steering protocol for cl-stack (not A2A agent-skill)"
   :author "egao1980"
   :license "MIT"
   :depends-on ("llm-protocol" (:version "yaml-protocol" "0.2.1")
                (:version "process-protocol" "0.4.2")
-               (:version "process-backend-uiop" "0.3.5"))
+               (:version "process-backend-uiop" "0.3.5")
+               (:version "xml-protocol" "0.2.0"))
   :serial t
   :pathname "src"
   :components ((:file "package")

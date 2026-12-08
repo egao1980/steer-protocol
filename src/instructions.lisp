@@ -282,11 +282,13 @@
 
 (defun compile-instructions (directives)
   "DIRECTIVES (from DISCOVER-INSTRUCTIONS) as one text block for an injected
-   turn. Empty → \"\"."
+   turn. Tag attributes are escaped with xml-protocol's XML-ESCAPE.
+   Empty → \"\"."
   (with-output-to-string (o)
     (loop for (d . more) on directives
           do (format o "<instructions path=\"~a\" scope=\"~a\">~%~a~%</instructions>"
-                     (steer-directive-name d)
-                     (or (getf (steer-directive-extra d) :scope-name) "")
+                     (xml-protocol:xml-escape (steer-directive-name d) :attr t)
+                     (xml-protocol:xml-escape (or (getf (steer-directive-extra d) :scope-name) "")
+                                              :attr t)
                      (steer-directive-body d))
              (when more (format o "~%~%")))))
