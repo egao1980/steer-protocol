@@ -1,7 +1,7 @@
 (in-package #:steer-protocol)
 
 ;;; Versioned skill store. Default backend writes SKILL.md and shells git
-;;; (process-protocol:run when *process-backend* is bound, else UIOP).
+;;; through process-protocol (the bound *process-backend*, else process-backend-uiop).
 ;;; file-skill-store keeps numbered SKILL.md.<n> files for git-less tests.
 
 (defclass skill-store ()
@@ -50,14 +50,18 @@
 (defgeneric load-skill-version (store name version &key)
   (:documentation "Load NAME at VERSION without changing the working file."))
 
+(defun %process-backend ()
+  "The bound PROCESS-PROTOCOL:*PROCESS-BACKEND*, else a PROCESS-BACKEND-UIOP one."
+  (or process-protocol:*process-backend*
+      (process-backend-uiop:make-uiop-process-backend)))
+
 (defun git-available-p ()
-  "T when `git --version` exits 0."
-  (ignore-errors
-    (zerop (nth-value 2
-                      (uiop:run-program '("git" "--version")
-                                        :ignore-error-status t
-                                        :output :string
-                                        :error-output :string)))))
+  "T when `git --version` exits 0. NIL when git is missing or cannot start."
+  (handler-case
+      (eql 0 (process-protocol:run '("git" "--version")
+                                   :backend (%process-backend)
+                                   :output nil :error-output nil))
+    (process-protocol:process-error () nil)))
 
 (defun %skill-dir (store name)
   (merge-pathnames (uiop:ensure-directory-pathname name)
@@ -172,24 +176,6 @@
 
 ;;; --- git -------------------------------------------------------------------
 
-(defun %process-protocol-run ()
-  (let ((pkg (find-package '#:process-protocol)))
-    (when pkg
-      (let ((star (find-symbol "*PROCESS-BACKEND*" pkg))
-            (run (find-symbol "RUN" pkg)))
-        (when (and star run (boundp star) (symbol-value star) (fboundp run))
-          run)))))
-
-(defun %to-string (x)
-  (cond
-    ((stringp x) x)
-    ((null x) "")
-    ((and (vectorp x)
-          (plusp (length x))
-          (not (characterp (aref x 0))))
-     (map 'string #'code-char x))
-    (t (princ-to-string x))))
-
 (defun %git-relpath (store path)
   (substitute #\/ #\\
               (namestring (enough-namestring path (skill-store-root store)))))
@@ -202,19 +188,16 @@
                            "-c" "user.email=steer@localhost"
                            "-c" "commit.gpgsign=false"))
                        args))
-         (dir (skill-store-root store))
-         (run (%process-protocol-run)))
-    (if run
-        (multiple-value-bind (code out err)
-            (funcall run argv :directory dir)
-          (values (or code 0) (%to-string out) (%to-string err)))
-        (multiple-value-bind (out err code)
-            (uiop:run-program argv
-                              :directory dir
-                              :ignore-error-status t
-                              :output '(:string :stripped nil)
-                              :error-output '(:string :stripped nil))
-          (values (or code 0) (or out "") (or err ""))))))
+         (dir (skill-store-root store)))
+    (handler-case
+        (process-protocol:run argv :backend (%process-backend)
+                                   :directory dir
+                                   :output :string
+                                   :error-output :string)
+      (process-protocol:process-error (c)
+        (error 'steer-skill-store-error
+               :store store
+               :message (format nil "cannot run git: ~a" c))))))
 
 (defun %git-ok (store args &key identity)
   (multiple-value-bind (code out err)

@@ -60,17 +60,12 @@
       (%cleanup-tmpdir root))))
 
 (defun %init-git-repo (root)
-  (uiop:run-program '("git" "init")
-                    :directory root
-                    :output :string
-                    :error-output :string)
-  (uiop:run-program '("git" "-c" "user.name=steer-protocol"
-                      "-c" "user.email=steer@localhost"
-                      "config" "commit.gpgsign" "false")
-                    :directory root
-                    :ignore-error-status t
-                    :output :string
-                    :error-output :string)
+  (let ((process-protocol:*process-backend*
+          (process-backend-uiop:make-uiop-process-backend)))
+    (process-protocol:run '("git" "init") :directory root
+                          :output nil :error-output nil)
+    (process-protocol:run '("git" "config" "commit.gpgsign" "false")
+                          :directory root :output nil :error-output nil))
   root)
 
 (deftest git-skill-store-save-versions-rollback
@@ -105,4 +100,61 @@
                                 store "review" v1)))
                    (ok (search "git first"
                                (steer-protocol:steer-directive-body rolled))))))
+          (%cleanup-tmpdir root)))))
+
+;;; #4: git runs through process-protocol (the bound *PROCESS-BACKEND*, else
+;;; process-backend-uiop); output is decoded as UTF-8.
+
+(defclass %fake-process-backend (process-protocol:process-backend)
+  ((calls :initform nil :accessor %fake-calls)
+   (code :initarg :code :initform 0 :reader %fake-code)))
+
+(defmethod process-protocol:backend-run ((backend %fake-process-backend) command
+                                         &rest keys &key &allow-other-keys)
+  (push (cons command keys) (%fake-calls backend))
+  (values (%fake-code backend) "" ""))
+
+(deftest git-available-p-uses-process-protocol
+  (let ((process-protocol:*process-backend*
+          (make-instance '%fake-process-backend :code 0)))
+    (ok (steer-protocol:git-available-p))
+    (ok (equal '("git" "--version")
+               (car (first (%fake-calls process-protocol:*process-backend*))))))
+  (let ((process-protocol:*process-backend*
+          (make-instance '%fake-process-backend :code 1)))
+    (ng (steer-protocol:git-available-p))))
+
+(deftest git-store-runs-git-through-process-protocol
+  (let* ((root (%tmpdir "steer-git-fake"))
+         (fake (make-instance '%fake-process-backend))
+         (process-protocol:*process-backend* fake))
+    (unwind-protect
+         (progn
+           (steer-protocol:save-skill-version
+            (steer-protocol:make-git-skill-store root) (%make-skill "r" "body"))
+           (let ((calls (reverse (%fake-calls fake))))
+             (ok (equal "add" (second (car (first calls)))))
+             (ok (every (lambda (c) (equal "git" (first (car c)))) calls))
+             (ok (every (lambda (c)
+                          (equal (uiop:ensure-directory-pathname root)
+                                 (uiop:ensure-directory-pathname
+                                  (getf (cdr c) :directory))))
+                        calls))
+             (ok (every (lambda (c) (eq :string (getf (cdr c) :output))) calls))))
+      (%cleanup-tmpdir root))))
+
+(deftest git-skill-store-utf-8-provenance
+  (if (not (steer-protocol:git-available-p))
+      (skip "git not available")
+      (let ((root (%tmpdir "steer-git-utf8")))
+        (unwind-protect
+             (progn
+               (%init-git-repo root)
+               (let ((store (steer-protocol:make-git-skill-store root)))
+                 (steer-protocol:save-skill-version
+                  store (%make-skill "utf8-review" "тело λ")
+                  :provenance '(:eval-run "прогон-λ"))
+                 (ok (equal '(:eval-run "прогон-λ")
+                            (steer-protocol:skill-version-provenance
+                             (first (steer-protocol:skill-versions store "utf8-review")))))))
           (%cleanup-tmpdir root)))))
