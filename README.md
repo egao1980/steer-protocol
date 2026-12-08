@@ -74,7 +74,7 @@ The frontmatter is the text between an opening `---` line (the first non-blank l
 
 ## Versioned skill store
 
-`(save-skill-version store skill &key provenance)` writes `{name}/SKILL.md` (plus a `.provenance` sidecar). `git-skill-store` then `git add` + `git commit` (soft-uses `process-protocol:run` when `*process-backend*` is bound, else `uiop:run-program`). Provenance plist is in the commit body and the sidecar. `(rollback-skill store name version)` is `git checkout` of that file (or a numbered `SKILL.md.<n>` copy on `file-skill-store`). `(skill-versions store name)` → `skill-version` records (id, timestamp, provenance). Use `file-skill-store` when git is unavailable (`git-available-p`).
+`(save-skill-version store skill &key provenance)` writes `{name}/SKILL.md` (plus a `.provenance` sidecar). `git-skill-store` then `git add` + `git commit` (git runs through `process-protocol:run`: the bound `*process-backend*`, else `process-backend-uiop`; output is UTF-8). Provenance plist is in the commit body and the sidecar. `(rollback-skill store name version)` is `git checkout` of that file (or a numbered `SKILL.md.<n>` copy on `file-skill-store`). `(skill-versions store name)` → `skill-version` records (id, timestamp, provenance). Use `file-skill-store` when git is unavailable (`git-available-p`).
 
 ## Path-scoped instructions (0.3)
 

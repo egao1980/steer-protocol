@@ -1,9 +1,11 @@
 (defsystem "steer-protocol"
-  :version "0.4.0"
+  :version "0.4.1"
   :description "CLOS rules/skills steering protocol for cl-stack (not A2A agent-skill)"
   :author "egao1980"
   :license "MIT"
-  :depends-on ("llm-protocol" (:version "yaml-protocol" "0.2.1"))
+  :depends-on ("llm-protocol" (:version "yaml-protocol" "0.2.1")
+               (:version "process-protocol" "0.4.2")
+               (:version "process-backend-uiop" "0.3.5"))
   :serial t
   :pathname "src"
   :components ((:file "package")
@@ -16,7 +18,7 @@
   :in-order-to ((test-op (test-op "steer-protocol/tests"))))
 
 (defsystem "steer-protocol/tests"
-  :depends-on ("steer-protocol" "rove")
+  :depends-on ("steer-protocol" (:version "process-protocol" "0.4.2") "rove")
   :pathname "tests"
   :serial t
   :components ((:file "package")
