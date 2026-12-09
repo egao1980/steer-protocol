@@ -1,7 +1,7 @@
 (defsystem "steer-protocol"
   :version "0.4.2"
   :description "CLOS rules/skills steering protocol for cl-stack (not A2A agent-skill)"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("llm-protocol" (:version "yaml-protocol" "0.2.1")
                (:version "process-protocol" "0.4.2")
