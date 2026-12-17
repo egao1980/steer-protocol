@@ -12,7 +12,8 @@
   (format nil "~{~a~%~}" lines))
 
 (defun call-with-md-file (text fn)
-  (uiop:with-temporary-file (:pathname p :stream s :prefix "fm" :type "md")
+  (uiop:with-temporary-file (:pathname p :stream s :prefix "fm" :type "md"
+                             :directory (scratch-root))
     (write-string text s)
     (finish-output s)
     (close s)
@@ -144,6 +145,29 @@
     (declare (ignore fm body))
     (ok (equal '("lookup" "grep") (mapcar #'llm-protocol:llm-tool-name tools)))
     (ok (equal "Search" (llm-protocol:llm-tool-description (second tools))))))
+
+;;; #12: unknown keys stay strings; nothing is interned.
+
+(deftest frontmatter-unknown-keys-not-interned
+  (let ((text (lines "---" "name: u" "review_unique_type_9q7: yes-value"
+                     "allowed_tools: Read" "---" "x")))
+    (multiple-value-bind (fm body tools present-p)
+        (steer-protocol:parse-skill-markdown text)
+      (declare (ignore body tools))
+      (ok present-p)
+      (ok (null (find-symbol "REVIEW-UNIQUE-TYPE-9Q7" :keyword)))
+      (ok (null (find-symbol "review_unique_type_9q7" :keyword)))
+      (ok (equal "yes-value"
+                 (second (member "review_unique_type_9q7" fm :test #'equal)))
+          "kept under its own string key")
+      (ok (equal "u" (getf fm :name)))
+      (ok (equal "Read" (getf fm :allowed-tools)) "documented keys stay keywords"))
+    (with-md-file (p text)
+      (let ((md (steer-protocol:serialize-skill-markdown
+                 (steer-protocol:load-skill p))))
+        (ok (search "review_unique_type_9q7: yes-value" md)
+            "written back under the same name")
+        (ok (null (find-symbol "REVIEW-UNIQUE-TYPE-9Q7" :keyword)))))))
 
 ;;; No frontmatter.
 

@@ -6,7 +6,8 @@
 ;;; Frontmatter (0.4): the lines between an opening `---` line (the first
 ;;; non-blank line) and the next `---` line, decoded by yaml-protocol
 ;;; (YAML 1.2, Core schema). It must be a mapping (or empty). The plist has
-;;; keyword keys (`_` → `-`, upcased: `allowed_tools` → :ALLOWED-TOOLS) and
+;;; keyword keys (`_` → `-`, upcased: `allowed_tools` → :ALLOWED-TOOLS) when
+;;; that keyword exists (never interned; other keys stay strings) and
 ;;; yaml-protocol's values: strings (folded `>-` / literal `|` scalars
 ;;; included), vectors (block or flow lists), T / NIL, numbers, hash-tables
 ;;; (nested mappings). A top-level null (`key:` with no value) is NIL.
@@ -26,11 +27,22 @@
 ;;; Implementations live on EXTRA as :tool-fns (alist) or a :tools plist of
 ;;; name → function/symbol — see REGISTER-SKILL-TOOL-FN / SKILL-TOOL-FN.
 
+(defparameter *frontmatter-keys*
+  '(:name :description :tools :paths :globs :alwaysapply :allowed-tools
+    :license :compatibility :metadata :model :parameters :input-schema
+    :argument-hint :disable-model-invocation :user-invocable)
+  "Documented frontmatter keys (Agent Skills, Claude Code, Cursor).")
+
 (defun %frontmatter-key (key)
-  (intern (string-upcase (substitute #\- #\_ (if (stringp key)
-                                                  key
-                                                  (princ-to-string key))))
-          :keyword))
+  "YAML KEY → plist key: `_` → `-`, upcased, as a keyword when one of that
+   name already exists (*FRONTMATTER-KEYS* or any keyword in the image), else
+   KEY itself as a string. Never interns."
+  (let* ((key (if (stringp key) key (princ-to-string key)))
+         (name (string-upcase (substitute #\- #\_ key))))
+    (or (find name *frontmatter-keys* :key #'symbol-name :test #'string=)
+        (multiple-value-bind (symbol status) (find-symbol name :keyword)
+          (and status symbol))
+        key)))
 
 (defun %frontmatter-plist (table)
   "Hash-table (string keys) → plist, keys as %FRONTMATTER-KEY, top-level
@@ -252,8 +264,8 @@
 
 (defun skill-frontmatter (directive)
   "→ (values plist frontmatter-p): the decoded frontmatter of a directive
-   made by LOAD-SKILL (keyword keys, yaml-protocol values) and whether the
-   file had a frontmatter block at all."
+   made by LOAD-SKILL (keywords for known names, other keys as strings;
+   yaml-protocol values) and whether the file had a frontmatter block at all."
   (check-type directive steer-directive)
   (let ((extra (steer-directive-extra directive)))
     (values (getf extra :frontmatter)
@@ -331,12 +343,44 @@
   (or (stringp v) (numberp v) (eq v t) (hash-table-p v)
       (and (vectorp v) (not (stringp v)))))
 
+(defun %tools-frontmatter-value (tools)
+  "`tools:` value for TOOLS: a comma-separated name list when no tool has a
+   description or parameters, else a vector of {name, description,
+   parameters} mappings (what %TOOLS-FROM-FRONTMATTER-FIELD reads back)."
+  (flet ((params (tool)
+           (let ((p (llm-protocol:llm-tool-parameters tool)))
+             (and (%serializable-value-p p) p)))
+         (desc (tool)
+           (let ((d (llm-protocol:llm-tool-description tool)))
+             (and (stringp d) (plusp (length d)) d))))
+    (if (notany (lambda (tool) (or (desc tool) (params tool))) tools)
+        (format nil "~{~a~^, ~}" (mapcar #'llm-protocol:llm-tool-name tools))
+        (map 'vector
+             (lambda (tool)
+               (let ((table (make-hash-table :test #'equal)))
+                 (setf (gethash "name" table) (llm-protocol:llm-tool-name tool))
+                 (let ((d (desc tool)))
+                   (when d (setf (gethash "description" table) d)))
+                 (let ((p (params tool)))
+                   (when p (setf (gethash "parameters" table) p)))
+                 table))
+             tools))))
+
+(defun %extra-frontmatter-name (key)
+  "YAML name for an EXTRA key: a keyword downcased, a string as it is
+   (an unknown frontmatter key kept verbatim), else NIL."
+  (cond ((keywordp key) (string-downcase (symbol-name key)))
+        ((stringp key) key)
+        (t nil)))
+
 (defun serialize-skill-markdown (skill)
   "SKILL.md text: YAML frontmatter (encoded by yaml-protocol, so
-   LOAD-SKILL reads it back) + body. Tools listed as `tools:` names when
-   SKILL-TOOLS is non-empty; a `## tools` body section is left as-is. Other
-   EXTRA keywords with string, number, T, list (vector) or mapping values
-   are written with downcased names."
+   LOAD-SKILL reads it back) + body. SKILL-TOOLS, when non-empty, are written
+   as `tools:`: a name list, or a list of {name, description, parameters}
+   mappings when any tool has a description or parameters; a `## tools` body
+   section is left as-is. Other EXTRA keys (keywords, downcased; string keys
+   as they are) with string, number, T, list (vector) or mapping values are
+   written too."
   (check-type skill steer-directive)
   (let ((table (make-hash-table :test #'equal)))
     (setf (gethash "name" table) (steer-directive-name skill))
@@ -345,11 +389,10 @@
         (setf (gethash "description" table) d)))
     (let ((tools (skill-tools skill)))
       (when tools
-        (setf (gethash "tools" table)
-              (format nil "~{~a~^, ~}" (mapcar #'llm-protocol:llm-tool-name tools)))))
+        (setf (gethash "tools" table) (%tools-frontmatter-value tools))))
     (let ((extra (steer-directive-extra skill)))
       (loop for (k v) on extra by #'cddr
-            for key = (and (keywordp k) (string-downcase (symbol-name k)))
+            for key = (%extra-frontmatter-name k)
             when (and key
                       (not (member k *serialize-skip-keys*))
                       (%serializable-value-p v)

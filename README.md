@@ -66,15 +66,17 @@ The frontmatter is the text between an opening `---` line (the first non-blank l
 ```
 
 - `load-skill` → a `steer-directive`: `name` is the frontmatter `name` when it is a string, else the file name; `description` is the frontmatter `description` when it is a string; `body` is the text after the frontmatter (the whole file when there is none), trimmed; `path` is the file.
-- `skill-frontmatter` → `(values plist frontmatter-p)`. Keys are keywords (`_` → `-`, upcased: `allowed_tools` → `:allowed-tools`). Values are what yaml-protocol composes: strings, vectors, `t` / `nil`, numbers, hash-tables. A top-level null is `nil`. `frontmatter-p` is false when the file has no frontmatter block. The keys are also on `steer-directive-extra`, as in 0.3.
+- `skill-frontmatter` → `(values plist frontmatter-p)`. Keys are keywords (`_` → `-`, upcased: `allowed_tools` → `:allowed-tools`) when that keyword already exists (the documented keys always do); any other key stays a string, as written (0.5: frontmatter never interns). Values are what yaml-protocol composes: strings, vectors, `t` / `nil`, numbers, hash-tables. A top-level null is `nil`. `frontmatter-p` is false when the file has no frontmatter block. The keys are also on `steer-directive-extra`, as in 0.3.
 - `skill-paths` → the `paths` globs (Claude Code rules): a YAML list of strings, or one comma-separated string. Absent or empty gives `nil`; anything else signals `steer-frontmatter-error`.
 - `tools:` takes a comma-separated string, a YAML list of names, or a list of `{name, description, parameters}` mappings.
 - No closing `---`, YAML that does not parse (`steer-frontmatter-error-cause` is the yaml-protocol condition), or a document that is not a mapping signals `steer-frontmatter-error` (a `steer-error`, with `steer-frontmatter-error-path`). `load-skill` offers `use-value`.
-- `serialize-skill-markdown` writes the frontmatter with `yaml-protocol:encode`, so it reads back.
+- `serialize-skill-markdown` writes the frontmatter with `yaml-protocol:encode`, so it reads back. Tools with a description or parameters are written as `{name, description, parameters}` mappings (0.5), so a save keeps them.
 
 ## Versioned skill store
 
 `(save-skill-version store skill &key provenance)` writes `{name}/SKILL.md` (plus a `.provenance` sidecar). `git-skill-store` then `git add` + `git commit` (git runs through `process-protocol:run`: the bound `*process-backend*`, else `process-backend-uiop`; output is UTF-8). Provenance plist is in the commit body and the sidecar. `(rollback-skill store name version)` is `git checkout` of that file (or a numbered `SKILL.md.<n>` copy on `file-skill-store`). `(skill-versions store name)` → `skill-version` records (id, timestamp, provenance). Use `file-skill-store` when git is unavailable (`git-available-p`).
+
+0.5: a skill name must be one path segment (no `/`, `\`, `..`, leading `-`, wild characters) and stay under the store root, else `steer-skill-store-error`. Version ids are decimal on `file-skill-store` and hex commit ids on `git-skill-store`; anything else is `steer-unknown-version`. Provenance is read with `sexp-protocol:safe-read-sexp`: nothing is evaluated or interned, and an unreadable file gives `nil`.
 
 ## Path-scoped instructions (0.3)
 
