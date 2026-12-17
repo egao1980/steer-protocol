@@ -63,9 +63,42 @@
                                    :output nil :error-output nil))
     (process-protocol:process-error () nil)))
 
+(defparameter *unsafe-skill-name-chars* "/\\:*?[]{}~"
+  "Characters a skill name may not hold: separators and wild/expansion syntax.")
+
+(defun %safe-skill-name-p (name)
+  "NAME is one plain path segment: a non-empty string, not `.` or `..`, no
+   separator, wild or control character, no leading `-`."
+  (and (stringp name)
+       (< 0 (length name) 256)
+       (not (member name '("." "..") :test #'string=))
+       (char/= #\- (char name 0))
+       (notany (lambda (c)
+                 (or (find c *unsafe-skill-name-chars*)
+                     (< (char-code c) 32)
+                     (= (char-code c) 127)))
+               name)))
+
+(defun %unsafe-skill-name (store name)
+  (error 'steer-skill-store-error
+         :store store
+         :name name
+         :message "skill name must be one path segment inside the store root"))
+
 (defun %skill-dir (store name)
-  (merge-pathnames (uiop:ensure-directory-pathname name)
-                   (skill-store-root store)))
+  "STORE's directory for skill NAME. NAME must be one safe path segment and
+   the result must stay under the store root, else STEER-SKILL-STORE-ERROR.
+   Namestrings for RELATIVE-TO-P: a CL pathname base never matches
+   (cl-stack-pathlib#95)."
+  (unless (%safe-skill-name-p name)
+    (%unsafe-skill-name store name))
+  (let* ((root (skill-store-root store))
+         (dir (merge-pathnames (uiop:ensure-directory-pathname name) root)))
+    (unless (cl-stack-pathlib:relative-to-p
+             (cl-stack-pathlib:normpath (uiop:native-namestring dir))
+             (uiop:native-namestring root))
+      (%unsafe-skill-name store name))
+    dir))
 
 (defun %skill-md (store name)
   (merge-pathnames "SKILL.md" (%skill-dir store name)))
@@ -80,15 +113,33 @@
   (merge-pathnames (format nil "SKILL.md.~d.provenance" n)
                    (%skill-dir store name)))
 
+(defun %provenance-symbol (name keywordp)
+  "Unknown symbol in a provenance plist: an existing keyword, else its name.
+   Never interns."
+  (if keywordp
+      (multiple-value-bind (symbol status) (find-symbol name :keyword)
+        (if status symbol name))
+      name))
+
+(defun %safe-read-provenance (source)
+  "One datum from SOURCE (string or stream) by SEXP-PROTOCOL:SAFE-READ-SEXP:
+   no evaluation, no interning. Unreadable or refused → NIL."
+  (handler-case
+      (sexp-protocol:safe-read-sexp source
+                                    :unknown-symbol #'%provenance-symbol
+                                    :max-depth 64
+                                    :eof-error-p nil)
+    (error () nil)))
+
 (defun %read-provenance (path)
   (when (probe-file path)
-    (with-open-file (s path :direction :input)
-      (ignore-errors (read s nil nil)))))
+    (with-open-file (s path :direction :input :external-format :utf-8)
+      (%safe-read-provenance s))))
 
 (defun %write-text (path text)
   (ensure-directories-exist path)
   (with-open-file (s path :direction :output :if-exists :supersede
-                         :if-does-not-exist :create)
+                          :if-does-not-exist :create :external-format :utf-8)
     (write-string (or text "") s)
     (unless (and text
                  (plusp (length text))
@@ -134,6 +185,22 @@
     ((integerp version) (princ-to-string version))
     (t (string version))))
 
+(defun %file-version-number (version)
+  "VERSION as a file store number (decimal digits only), or NIL."
+  (let ((id (ignore-errors (%coerce-version-id version))))
+    (and (stringp id)
+         (< 0 (length id) 10)
+         (every #'digit-char-p id)
+         (parse-integer id))))
+
+(defun %git-version-id (version)
+  "VERSION as a git commit id (4 to 64 hex digits), or NIL."
+  (let ((id (ignore-errors (%coerce-version-id version))))
+    (and (stringp id)
+         (<= 4 (length id) 64)
+         (every (lambda (c) (digit-char-p c 16)) id)
+         id)))
+
 (defmethod save-skill-version ((store file-skill-store) skill &key provenance)
   (check-type skill steer-directive)
   (let* ((name (%write-working-skill store skill provenance))
@@ -156,10 +223,9 @@
                  :name name)))
 
 (defmethod load-skill-version ((store file-skill-store) name version &key)
-  (let* ((id (%coerce-version-id version))
-         (n (parse-integer id :junk-allowed t))
-         (path (and n (%version-md store name n))))
-    (if (and path (probe-file path))
+  (let* ((n (%file-version-number version))
+         (path (%version-md store name (or n 0))))
+    (if (and n (probe-file path))
         (load-skill path)
         (%signal-unknown-version store name version))))
 
@@ -168,8 +234,7 @@
     (when skill
       (%write-text (%skill-md store name) (serialize-skill-markdown skill))
       (%write-provenance (%skill-provenance-file store name)
-                         (let ((n (parse-integer (%coerce-version-id version)
-                                                 :junk-allowed t)))
+                         (let ((n (%file-version-number version)))
                            (and n (%read-provenance
                                    (%version-provenance-file store name n)))))
       (load-skill (%skill-md store name)))))
@@ -220,11 +285,7 @@
 
 (defun %parse-commit-provenance (body)
   (let ((start (position #\( body)))
-    (if start
-        (ignore-errors
-          (let ((*read-eval* nil))
-            (read-from-string body t nil :start start)))
-        nil)))
+    (and start (%safe-read-provenance (subseq body start)))))
 
 (defun %git-log-records (store relpath)
   (multiple-value-bind (code out err)
@@ -279,10 +340,14 @@
             (%git-log-records store rel))))
 
 (defmethod load-skill-version ((store git-skill-store) name version &key)
-  (let* ((id (%coerce-version-id version))
-         (rel (%git-relpath store (%skill-md store name))))
+  (let ((id (%git-version-id version))
+        (rel (%git-relpath store (%skill-md store name))))
+    (unless id
+      (return-from load-skill-version
+        (%signal-unknown-version store name version)))
     (multiple-value-bind (code out err)
-        (%run-git store (list "show" (format nil "~a:~a" id rel)))
+        (%run-git store (list "show" "--end-of-options"
+                              (format nil "~a:~a" id rel)))
       (declare (ignore err))
       (if (zerop code)
           (multiple-value-bind (fm body tools frontmatter-p)
@@ -292,16 +357,19 @@
           (%signal-unknown-version store name version)))))
 
 (defmethod rollback-skill ((store git-skill-store) name version &key)
-  (let* ((id (%coerce-version-id version))
+  (let* ((id (%git-version-id version))
          (md (%skill-md store name))
          (prov (%skill-provenance-file store name))
          (rel-md (%git-relpath store md))
          (rel-prov (%git-relpath store prov)))
+    (unless id
+      (return-from rollback-skill
+        (%signal-unknown-version store name version)))
     (multiple-value-bind (code out err)
-        (%run-git store (list "checkout" id "--" rel-md))
+        (%run-git store (list "checkout" "--end-of-options" id "--" rel-md))
       (declare (ignore out err))
       (unless (zerop code)
         (return-from rollback-skill
           (%signal-unknown-version store name version)))
-      (%run-git store (list "checkout" id "--" rel-prov))
+      (%run-git store (list "checkout" "--end-of-options" id "--" rel-prov))
       (load-skill md))))

@@ -47,7 +47,7 @@
                (mapcar #'llm-protocol:llm-tool-name tools)))))
 
 (deftest load-skill-exposes-skill-tools
-  (uiop:with-temporary-file (:pathname p :stream s :prefix "skill-tools" :type "md")
+  (uiop:with-temporary-file (:pathname p :stream s :prefix "skill-tools" :type "md" :directory (scratch-root))
     (write-string *tools-markdown* s)
     (finish-output s)
     (close s)
