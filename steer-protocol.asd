@@ -21,7 +21,8 @@
   :in-order-to ((test-op (test-op "steer-protocol/tests"))))
 
 (defsystem "steer-protocol/tests"
-  :depends-on ("steer-protocol" (:version "process-protocol" "0.4.2") "rove")
+  :depends-on ("steer-protocol" (:version "process-protocol" "0.4.2")
+               (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2"))
   :pathname "tests"
   :serial t
   :components ((:file "package")
